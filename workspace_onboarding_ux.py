@@ -8,9 +8,11 @@ from base64 import b64encode
 from email.errors import HeaderParseError
 from email.headerregistry import Address
 from hashlib import file_digest
+from hmac import compare_digest
 from json import loads
 from re import fullmatch
-from typing import Any, Dict, Union
+from secrets import token_urlsafe
+from typing import Any, Dict, List, Union
 from urllib.parse import urlparse, urlunparse
 from uuid import UUID, uuid4
 
@@ -19,7 +21,7 @@ from authlib.integrations.requests_client import OAuth2Session
 
 from celery import Celery, Task, shared_task
 
-from flask import Flask, render_template, request, session
+from flask import Flask, flash, render_template, request, session
 from flask.helpers import get_debug_flag, redirect, url_for
 
 from flask_caching import Cache
@@ -48,7 +50,7 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.models.blocks import ActionsBlock, ButtonElement, ConfirmObject, SectionBlock
 from slack_sdk.signature import SignatureVerifier
 
-from werkzeug.exceptions import BadRequest, Conflict, Unauthorized
+from werkzeug.exceptions import BadRequest, Conflict, Forbidden, Unauthorized
 
 USER_AGENT = (
     "WorkspaceOnboarding/"
@@ -173,6 +175,11 @@ google_workspace = build(
         subject=app.config["GOOGLE_SUBJECT"],
     ),
 ).users()
+
+gmail_credentials = service_account.Credentials.from_service_account_info(  # type: ignore
+    info=app.config["GOOGLE_SERVICE_ACCOUNT_CREDENTIALS"],
+    scopes=["https://www.googleapis.com/auth/gmail.settings.sharing"],
+)
 
 cache = Cache(app)
 
@@ -795,10 +802,11 @@ def login() -> Any:  # pylint: disable=too-many-branches
 
         session["user_state"] = "provisioned"
         session["email_address"] = workspace_user["primaryEmail"]
+        session["is_workspace_admin"] = is_workspace_admin(workspace_user)
 
         invite_user_to_hubspot.delay(workspace_user["id"])
 
-        return redirect(url_for("index"))
+        return redirect(url_for(session.pop("post_login_endpoint", "index")))
 
     session["first_name"] = (
         userinfo["given_name"]
@@ -856,7 +864,7 @@ def login() -> Any:  # pylint: disable=too-many-branches
     if session["user_state"] == "ineligible":
         notify_slack_ineligible.delay(userinfo["sub"])
 
-    return redirect(url_for("index"))
+    return redirect(url_for(session.pop("post_login_endpoint", "index")))
 
 
 @app.post("/check-availability")
@@ -1138,6 +1146,240 @@ def submit() -> Any:
     return redirect(
         "https://www.google.com/a/robojackets.org/ServiceLogin?continue=https://workspace.google.com/dashboard"  # noqa
     )
+
+
+def is_workspace_admin(workspace_user: Dict[str, Any]) -> bool:
+    """
+    Return True if the Google Workspace user is a super administrator or a delegated administrator
+    """
+    return bool(workspace_user.get("isAdmin")) or bool(workspace_user.get("isDelegatedAdmin"))
+
+
+def get_workspace_user(email: str) -> Union[Dict[str, Any], None]:
+    """
+    Fetch a user from Google Workspace by any of their addresses. Returns None if not found.
+    """
+    try:
+        return google_workspace.get(userKey=email).execute()  # type: ignore
+    except HttpError as e:
+        if e.status_code in (400, 404):
+            return None
+
+        raise e
+
+
+def is_keycloak_end_user(workspace_email: str) -> bool:
+    """
+    Return True if the Google Workspace account is tied to a user in Keycloak
+    """
+    search_keycloak_user_response = keycloak.get(
+        url=keycloak_server + "/admin/realms/" + app.config["KEYCLOAK_REALM"] + "/users",
+        params={
+            "q": "googleWorkspaceAccount:" + workspace_email,
+        },
+        timeout=(5, 5),
+    )
+    search_keycloak_user_response.raise_for_status()
+
+    for keycloak_user in search_keycloak_user_response.json():
+        attributes = keycloak_user.get("attributes") or {}
+
+        for account in attributes.get("googleWorkspaceAccount") or []:
+            if str(account).lower() == workspace_email.lower():
+                return True
+
+    return False
+
+
+def gmail_delegates(mailbox: str) -> Any:
+    """
+    Build a Gmail delegates client that acts as the given mailbox
+    """
+    return (
+        build(
+            serviceName="gmail",
+            version="v1",
+            credentials=gmail_credentials.with_subject(mailbox),
+        )
+        .users()
+        .settings()
+        .delegates()
+    )
+
+
+def google_error_message(error: HttpError) -> str:
+    """
+    Extract a human-readable message from a Google API error
+    """
+    return str(error.reason) if error.reason else "Google returned HTTP " + str(error.status_code)
+
+
+def require_workspace_admin() -> Any:
+    """
+    Ensure the current user is a Google Workspace admin. Returns a redirect response if the user
+    needs to log in first, otherwise None.
+    """
+    if "user_state" not in session:
+        session["post_login_endpoint"] = "delegation"
+        return oauth.keycloak.authorize_redirect(url_for("login", _external=True))
+
+    set_user(
+        {
+            "id": session["sub"],
+            "ip_address": request.remote_addr,
+        }
+    )
+
+    if session["user_state"] != "provisioned":
+        raise Forbidden("You don't have a Google Workspace account")
+
+    if "is_workspace_admin" not in session:
+        workspace_user = get_workspace_user(session["email_address"])
+        session["is_workspace_admin"] = workspace_user is not None and is_workspace_admin(
+            workspace_user
+        )
+
+    if not session["is_workspace_admin"]:
+        raise Forbidden("You aren't an administrator in Google Workspace")
+
+    return None
+
+
+def validate_csrf_token() -> None:
+    """
+    Reject form submissions that don't carry the CSRF token stored in the session
+    """
+    expected = session.get("csrf_token")
+    provided = request.form.get("csrf_token")
+
+    if expected is None or provided is None or not compare_digest(expected, provided):
+        raise BadRequest("Invalid CSRF token, please reload the page and try again")
+
+
+@app.get("/delegation")
+def delegation() -> Any:
+    """
+    Show the delegates for a given mailbox
+    """
+    login_redirect = require_workspace_admin()
+
+    if login_redirect is not None:
+        return login_redirect
+
+    if "csrf_token" not in session:
+        session["csrf_token"] = token_urlsafe(32)
+
+    requested_mailbox = request.args.get("mailbox", "").strip().lower()
+
+    if requested_mailbox == "":
+        return render_template("delegation.html", requested_mailbox="", mailbox=None)
+
+    workspace_user = get_workspace_user(requested_mailbox)
+
+    if workspace_user is None:
+        flash(requested_mailbox + " isn't a mailbox in Google Workspace", "danger")
+        return render_template("delegation.html", requested_mailbox=requested_mailbox, mailbox=None)
+
+    mailbox = workspace_user["primaryEmail"]
+    delegates: List[Dict[str, str]] = []
+
+    try:
+        delegates = gmail_delegates(mailbox).list(userId="me").execute().get("delegates", [])
+    except HttpError as e:
+        flash("Couldn't load delegates for " + mailbox + ": " + google_error_message(e), "danger")
+
+    return render_template(
+        "delegation.html",
+        requested_mailbox=mailbox,
+        mailbox=mailbox,
+        mailbox_name=workspace_user.get("name", {}).get("fullName"),
+        delegates=sorted(delegates, key=lambda delegate: delegate["delegateEmail"]),
+        can_add_delegates=not is_keycloak_end_user(mailbox),
+    )
+
+
+@app.post("/delegation/add")
+def add_delegate() -> Any:
+    """
+    Grant a user delegated access to a mailbox that doesn't belong to an end user
+    """
+    if require_workspace_admin() is not None:
+        raise Unauthorized("Not logged in")
+
+    validate_csrf_token()
+
+    mailbox_user = get_workspace_user(request.form.get("mailbox", "").strip().lower())
+
+    if mailbox_user is None:
+        raise BadRequest("Mailbox not found in Google Workspace")
+
+    mailbox = mailbox_user["primaryEmail"]
+    back_to_mailbox = redirect(url_for("delegation", mailbox=mailbox))
+
+    if is_keycloak_end_user(mailbox):
+        flash("Delegates can't be added to an end user's mailbox", "danger")
+        return back_to_mailbox
+
+    requested_delegate = request.form.get("delegate", "").strip().lower()
+    delegate_user = get_workspace_user(requested_delegate) if requested_delegate != "" else None
+
+    if delegate_user is None:
+        flash(requested_delegate + " isn't a user in Google Workspace", "danger")
+        return back_to_mailbox
+
+    delegate = delegate_user["primaryEmail"]
+
+    if delegate == mailbox:
+        flash("A mailbox can't be delegated to itself", "danger")
+        return back_to_mailbox
+
+    if not is_keycloak_end_user(delegate):
+        flash(delegate + " isn't tied to an end user in Keycloak", "danger")
+        return back_to_mailbox
+
+    try:
+        gmail_delegates(mailbox).create(userId="me", body={"delegateEmail": delegate}).execute()
+    except HttpError as e:
+        flash("Couldn't add " + delegate + ": " + google_error_message(e), "danger")
+        return back_to_mailbox
+
+    app.logger.info("%s added %s as a delegate of %s", session["email_address"], delegate, mailbox)
+    flash(delegate + " now has access to " + mailbox, "success")
+    return back_to_mailbox
+
+
+@app.post("/delegation/remove")
+def remove_delegate() -> Any:
+    """
+    Remove a user's delegated access to a mailbox
+    """
+    if require_workspace_admin() is not None:
+        raise Unauthorized("Not logged in")
+
+    validate_csrf_token()
+
+    mailbox_user = get_workspace_user(request.form.get("mailbox", "").strip().lower())
+
+    if mailbox_user is None:
+        raise BadRequest("Mailbox not found in Google Workspace")
+
+    mailbox = mailbox_user["primaryEmail"]
+    delegate = request.form.get("delegate", "").strip().lower()
+
+    if delegate == "":
+        raise BadRequest("Missing delegate")
+
+    try:
+        gmail_delegates(mailbox).delete(userId="me", delegateEmail=delegate).execute()
+    except HttpError as e:
+        flash("Couldn't remove " + delegate + ": " + google_error_message(e), "danger")
+        return redirect(url_for("delegation", mailbox=mailbox))
+
+    app.logger.info(
+        "%s removed %s as a delegate of %s", session["email_address"], delegate, mailbox
+    )
+    flash(delegate + " no longer has access to " + mailbox, "success")
+    return redirect(url_for("delegation", mailbox=mailbox))
 
 
 @app.post("/slack")

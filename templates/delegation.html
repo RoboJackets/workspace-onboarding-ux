@@ -1,0 +1,59 @@
+{% extends "layout.html" %}
+{% block title %}Gmail Delegation{% endblock %}
+{% block body %}
+    {% for category, message in get_flashed_messages(with_categories=true) %}
+    <div class="alert alert-{{ category }} mt-3" role="alert">{{ message }}</div>
+    {% endfor %}
+    <form class="mt-4 mb-4" method="get" action="{{ url_for('delegation') }}">
+        <label for="mailbox" class="form-label">Mailbox</label>
+        <div class="input-group">
+            <input type="email" class="form-control" id="mailbox" name="mailbox" value="{{ requested_mailbox }}" placeholder="mailbox@robojackets.org" required{% if mailbox is none %} autofocus{% endif %}>
+            <button type="submit" class="btn btn-primary">View delegates</button>
+        </div>
+    </form>
+    {% if mailbox is not none %}
+    <h2 class="h4">Delegates for {% if mailbox_name %}{{ mailbox_name }} ({{ mailbox }}){% else %}{{ mailbox }}{% endif %}</h2>
+    {% if delegates %}
+    <table class="table align-middle">
+        <thead>
+            <tr>
+                <th scope="col">Delegate</th>
+                <th scope="col">Status</th>
+                <th scope="col"></th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for delegate in delegates %}
+            <tr>
+                <td>{{ delegate.delegateEmail }}</td>
+                <td>{{ delegate.verificationStatus | default("unknown") | capitalize }}</td>
+                <td class="text-end">
+                    <form method="post" action="{{ url_for('remove_delegate') }}">
+                        <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+                        <input type="hidden" name="mailbox" value="{{ mailbox }}">
+                        <input type="hidden" name="delegate" value="{{ delegate.delegateEmail }}">
+                        <button type="submit" class="btn btn-sm btn-outline-danger">Remove</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p>No one has delegated access to this mailbox.</p>
+    {% endif %}
+    {% if can_add_delegates %}
+    <form class="mt-4" method="post" action="{{ url_for('add_delegate') }}">
+        <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+        <input type="hidden" name="mailbox" value="{{ mailbox }}">
+        <label for="delegate" class="form-label">Add a delegate</label>
+        <div class="input-group">
+            <input type="email" class="form-control" id="delegate" name="delegate" placeholder="first.last@robojackets.org" required>
+            <button type="submit" class="btn btn-primary">Add delegate</button>
+        </div>
+    </form>
+    {% else %}
+    <p class="text-secondary">This mailbox belongs to an end user, so delegates can't be added here.</p>
+    {% endif %}
+    {% endif %}
+{% endblock %}
