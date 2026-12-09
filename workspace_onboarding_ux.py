@@ -28,6 +28,7 @@ from flask_caching import Cache
 
 from flask_minify import Minify  # type: ignore
 
+from google.auth.exceptions import RefreshError
 from google.oauth2 import service_account
 
 from googleapiclient.discovery import build  # type: ignore
@@ -178,7 +179,10 @@ google_workspace = build(
 
 gmail_credentials = service_account.Credentials.from_service_account_info(  # type: ignore
     info=app.config["GOOGLE_SERVICE_ACCOUNT_CREDENTIALS"],
-    scopes=["https://www.googleapis.com/auth/gmail.settings.sharing"],
+    scopes=[
+        "https://www.googleapis.com/auth/gmail.settings.basic",  # list delegates
+        "https://www.googleapis.com/auth/gmail.settings.sharing",  # add and remove delegates
+    ],
 )
 
 cache = Cache(app)
@@ -1207,10 +1211,13 @@ def gmail_delegates(mailbox: str) -> Any:
     )
 
 
-def google_error_message(error: HttpError) -> str:
+def google_error_message(error: Union[HttpError, RefreshError]) -> str:
     """
     Extract a human-readable message from a Google API error
     """
+    if isinstance(error, RefreshError):
+        return "Google refused to issue credentials for this mailbox (" + str(error) + ")"
+
     return str(error.reason) if error.reason else "Google returned HTTP " + str(error.status_code)
 
 
@@ -1281,12 +1288,14 @@ def delegation() -> Any:
         return render_template("delegation.html", requested_mailbox=requested_mailbox, mailbox=None)
 
     mailbox = workspace_user["primaryEmail"]
-    delegates: List[Dict[str, str]] = []
 
     try:
-        delegates = gmail_delegates(mailbox).list(userId="me").execute().get("delegates", [])
-    except HttpError as e:
+        delegates: List[Dict[str, str]] = (
+            gmail_delegates(mailbox).list(userId="me").execute().get("delegates", [])
+        )
+    except (HttpError, RefreshError) as e:
         flash("Couldn't load delegates for " + mailbox + ": " + google_error_message(e), "danger")
+        return render_template("delegation.html", requested_mailbox=mailbox, mailbox=None)
 
     return render_template(
         "delegation.html",
@@ -1339,7 +1348,7 @@ def add_delegate() -> Any:
 
     try:
         gmail_delegates(mailbox).create(userId="me", body={"delegateEmail": delegate}).execute()
-    except HttpError as e:
+    except (HttpError, RefreshError) as e:
         flash("Couldn't add " + delegate + ": " + google_error_message(e), "danger")
         return back_to_mailbox
 
@@ -1371,7 +1380,7 @@ def remove_delegate() -> Any:
 
     try:
         gmail_delegates(mailbox).delete(userId="me", delegateEmail=delegate).execute()
-    except HttpError as e:
+    except (HttpError, RefreshError) as e:
         flash("Couldn't remove " + delegate + ": " + google_error_message(e), "danger")
         return redirect(url_for("delegation", mailbox=mailbox))
 
