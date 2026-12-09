@@ -1162,11 +1162,13 @@ def is_workspace_admin(workspace_user: Dict[str, Any]) -> bool:
 def get_workspace_user(email: str) -> Union[Dict[str, Any], None]:
     """
     Fetch a user from Google Workspace by any of their addresses. Returns None if not found.
+
+    Google returns 403 instead of 404 for addresses on domains outside the Workspace tenant.
     """
     try:
         return google_workspace.get(userKey=email).execute()  # type: ignore
     except HttpError as e:
-        if e.status_code in (400, 404):
+        if e.status_code in (400, 403, 404):
             return None
 
         raise e
