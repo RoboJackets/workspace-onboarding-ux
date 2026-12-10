@@ -167,23 +167,21 @@ apiary = OAuth2Session(
 apiary.headers["User-Agent"] = USER_AGENT
 apiary.fetch_token()
 
-google_workspace = build(
-    serviceName="admin",
-    version="directory_v1",
-    credentials=service_account.Credentials.from_service_account_info(  # type: ignore
-        info=app.config["GOOGLE_SERVICE_ACCOUNT_CREDENTIALS"],
-        scopes=["https://www.googleapis.com/auth/admin.directory.user"],
-        subject=app.config["GOOGLE_SUBJECT"],
-    ),
-).users()
-
-gmail_credentials = service_account.Credentials.from_service_account_info(  # type: ignore
+google_credentials = service_account.Credentials.from_service_account_info(  # type: ignore
     info=app.config["GOOGLE_SERVICE_ACCOUNT_CREDENTIALS"],
     scopes=[
+        "https://www.googleapis.com/auth/admin.directory.user",
         "https://www.googleapis.com/auth/gmail.settings.basic",  # list delegates
         "https://www.googleapis.com/auth/gmail.settings.sharing",  # add and remove delegates
     ],
+    subject=app.config["GOOGLE_SUBJECT"],
 )
+
+google_workspace = build(
+    serviceName="admin",
+    version="directory_v1",
+    credentials=google_credentials,
+).users()
 
 cache = Cache(app)
 
@@ -1222,7 +1220,7 @@ def gmail_delegates(mailbox: str) -> Any:
         build(
             serviceName="gmail",
             version="v1",
-            credentials=gmail_credentials.with_subject(mailbox),
+            credentials=google_credentials.with_subject(mailbox),
         )
         .users()
         .settings()
