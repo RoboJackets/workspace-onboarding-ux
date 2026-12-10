@@ -720,6 +720,7 @@ def index() -> Any:
         return render_template(
             "provisioned.html",
             workspace_account=session["email_address"],
+            is_workspace_admin=is_current_user_workspace_admin(),
             slack_team_id=get_slack_team_id(),
             slack_support_channel_id=app.config["SLACK_SUPPORT_CHANNEL"],
             slack_support_channel_name=get_slack_channel_name(app.config["SLACK_SUPPORT_CHANNEL"]),
@@ -748,12 +749,14 @@ def index() -> Any:
 
         session["user_state"] = "provisioned"
         session["email_address"] = workspace_user["primaryEmail"]
+        session["is_workspace_admin"] = is_workspace_admin(workspace_user)
 
         invite_user_to_hubspot.delay(workspace_user["id"])
 
         return render_template(
             "provisioned.html",
             workspace_account=session["email_address"],
+            is_workspace_admin=is_current_user_workspace_admin(),
             slack_team_id=get_slack_team_id(),
             slack_support_channel_id=app.config["SLACK_SUPPORT_CHANNEL"],
             slack_support_channel_name=get_slack_channel_name(app.config["SLACK_SUPPORT_CHANNEL"]),
@@ -1159,6 +1162,20 @@ def is_workspace_admin(workspace_user: Dict[str, Any]) -> bool:
     return bool(workspace_user.get("isAdmin")) or bool(workspace_user.get("isDelegatedAdmin"))
 
 
+def is_current_user_workspace_admin() -> bool:
+    """
+    Return True if the logged-in, provisioned user is an administrator in Google Workspace.
+    The result is kept in the session.
+    """
+    if "is_workspace_admin" not in session:
+        workspace_user = get_workspace_user(session["email_address"])
+        session["is_workspace_admin"] = workspace_user is not None and is_workspace_admin(
+            workspace_user
+        )
+
+    return bool(session["is_workspace_admin"])
+
+
 def get_workspace_user(email: str) -> Union[Dict[str, Any], None]:
     """
     Fetch a user from Google Workspace by any of their addresses. Returns None if not found.
@@ -1242,13 +1259,7 @@ def require_workspace_admin() -> Any:
     if session["user_state"] != "provisioned":
         raise Forbidden("You don't have a Google Workspace account")
 
-    if "is_workspace_admin" not in session:
-        workspace_user = get_workspace_user(session["email_address"])
-        session["is_workspace_admin"] = workspace_user is not None and is_workspace_admin(
-            workspace_user
-        )
-
-    if not session["is_workspace_admin"]:
+    if not is_current_user_workspace_admin():
         raise Forbidden("You aren't an administrator in Google Workspace")
 
     return None
