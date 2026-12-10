@@ -21,7 +21,7 @@
     <p class="text-secondary text-break mb-0">{{ mailbox }}</p>
     {% endif %}
     {% if not can_add_delegates %}
-    <p class="text-secondary mb-0">This mailbox belongs to an end user, so delegates can't be added here.</p>
+    <p class="text-secondary mt-3 mb-0">This mailbox belongs to an end user, so delegates can't be added here.</p>
     {% endif %}
     {% if delegates %}
     <ul class="list-group mt-3">
@@ -43,7 +43,7 @@
         {% endfor %}
     </ul>
     {% else %}
-    <p class="mt-3">No one has delegated access to this mailbox.</p>
+    <p class="text-secondary mt-3">No one has delegated access to this mailbox.</p>
     {% endif %}
     {% if can_add_delegates %}
     <form class="mt-4" method="post" action="{{ url_for('add_delegate') }}">
