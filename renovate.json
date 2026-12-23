@@ -68,6 +68,15 @@
             "prPriority": 2
         },
         {
+            "matchManagers": [
+                "elm"
+            ],
+            "matchDepNames": [
+                "/^jfmengels\\/elm-review/"
+            ],
+            "groupName": "elm-review packages"
+        },
+        {
             "matchCategories": [
                 "docker"
             ],
