@@ -74,7 +74,7 @@
             "matchDepNames": [
                 "/^jfmengels\\/elm-review/"
             ],
-            "groupName": "elm-review packages"
+            "groupName": "elm-review"
         },
         {
             "matchCategories": [
