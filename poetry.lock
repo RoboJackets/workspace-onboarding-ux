@@ -835,14 +835,14 @@ pyflakes = ">=4.1.0,<4.2.0"
 
 [[package]]
 name = "flake8-bugbear"
-version = "26.12.23"
+version = "26.12.28"
 description = "A plugin for flake8 finding likely bugs and design problems in your program. Contains warnings that don't belong in pyflakes and pycodestyle."
 optional = false
 python-versions = ">=3.11"
 groups = ["dev"]
 files = [
-    {file = "flake8_bugbear-26.12.23-py3-none-any.whl", hash = "sha256:85b256e3438fc139a635ce69c07d123319d15ae7c42567bf0ed0f6d7db06a706"},
-    {file = "flake8_bugbear-26.12.23.tar.gz", hash = "sha256:2d17b121c8bc6d05c2122e8bc47e44d169a0ec371d8e00072a374a02df2433ec"},
+    {file = "flake8_bugbear-26.12.28-py3-none-any.whl", hash = "sha256:f9edf87e64d81f2e901373c83619ac52669d2aa158874f14d77d262ca869025d"},
+    {file = "flake8_bugbear-26.12.28.tar.gz", hash = "sha256:ea6d1576fb42346809405b10fcdf5b98be78aad2030a4fcb8566e54f8008dcb3"},
 ]
 
 [package.dependencies]
@@ -1872,7 +1872,7 @@ description = "C parser in Python"
 optional = false
 python-versions = ">=3.11"
 groups = ["main", "dev"]
-markers = "platform_python_implementation != \"PyPy\" and implementation_name != \"PyPy\""
+markers = "implementation_name != \"PyPy\" and platform_python_implementation != \"PyPy\""
 files = [
     {file = "pycparser-3.12-py3-none-any.whl", hash = "sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e"},
     {file = "pycparser-3.12.tar.gz", hash = "sha256:f03387877eab82ce01bbdfd0ba7252ee55a90b1c708d5129e2ce915475cf1db6"},
@@ -2700,4 +2700,4 @@ files = [
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.11"
-content-hash = "fc60f133e2b17a628a275ec42185b401f27b8679a4487af5c1e24028c8d729e8"
+content-hash = "e0fb6ca0e11b5113e92c0a44876a30af686f1df88169609b4daee77015826e1e"
